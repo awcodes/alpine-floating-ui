@@ -1874,7 +1874,15 @@
       panel.setAttribute("aria-modal", true);
       panel.setAttribute("role", "dialog");
     }
-    Alpine.magic("float", (el) => {
+    Alpine.magic("float", (el, { cleanup: onDestroy }) => {
+      if (!el._x_floatCleanupRegistered) {
+        el._x_floatCleanupRegistered = true;
+        onDestroy(() => {
+          el._x_floatStop?.();
+          el._x_floatStop = null;
+          el._x_floatCleanupRegistered = false;
+        });
+      }
       return (modifiers = {}, settings = {}) => {
         const options = { ...defaultOptions, ...settings };
         const config = Object.keys(modifiers).length > 0 ? buildConfigFromModifiers(modifiers) : { middleware: [autoPlacement2()] };
@@ -1882,6 +1890,27 @@
         const component = el.parentElement.closest("[x-data]");
         const panel = component.querySelector('[x-ref="panel"]');
         setupA11y(trigger, panel);
+        el._x_floatStop?.();
+        el._x_floatStop = null;
+        let stopAutoUpdate = null;
+        const clickAway = (event) => {
+          if (!component.contains(event.target) && isFloating()) {
+            closePanel();
+          }
+        };
+        const keyEscape = (event) => {
+          if (event.key === "Escape" && isFloating()) {
+            closePanel();
+          }
+        };
+        function stopListening() {
+          stopAutoUpdate?.();
+          stopAutoUpdate = null;
+          window.removeEventListener("click", clickAway);
+          window.removeEventListener("keydown", keyEscape, true);
+          if (el._x_floatStop === stopListening)
+            el._x_floatStop = null;
+        }
         function isFloating() {
           return panel.style.display == "block";
         }
@@ -1890,14 +1919,19 @@
           trigger.setAttribute("aria-expanded", "false");
           if (options.trap)
             panel.setAttribute("x-trap", "false");
-          autoUpdate(el, panel, update);
+          stopListening();
         }
         function openPanel() {
           panel.style.display = "block";
           trigger.setAttribute("aria-expanded", "true");
           if (options.trap)
             panel.setAttribute("x-trap", "true");
-          update();
+          stopAutoUpdate = autoUpdate(el, panel, update);
+          if (options.dismissable) {
+            window.addEventListener("click", clickAway);
+            window.addEventListener("keydown", keyEscape, true);
+          }
+          el._x_floatStop = stopListening;
         }
         function togglePanel() {
           isFloating() ? closePanel() : openPanel();
@@ -1934,26 +1968,10 @@
             });
           });
         }
-        if (options.dismissable) {
-          window.addEventListener("click", (event) => {
-            if (!component.contains(event.target) && isFloating()) {
-              togglePanel();
-            }
-          });
-          window.addEventListener(
-            "keydown",
-            (event) => {
-              if (event.key === "Escape" && isFloating()) {
-                togglePanel();
-              }
-            },
-            true
-          );
-        }
         togglePanel();
       };
     });
-    Alpine.directive("float", (panel, { modifiers, expression }, { evaluate: evaluate2, effect }) => {
+    Alpine.directive("float", (panel, { modifiers, expression }, { evaluate: evaluate2, effect, cleanup: onDestroy }) => {
       const settings = expression ? evaluate2(expression) : {};
       const config = modifiers.length > 0 ? buildDirectiveConfigFromModifiers(modifiers, settings) : {};
       let cleanup = null;
@@ -1962,6 +1980,12 @@
       }
       const clickAway = (event) => panel.parentElement && !panel.parentElement.closest("[x-data]").contains(event.target) ? panel.close() : null;
       const keyEscape = (event) => event.key === "Escape" ? panel.close() : null;
+      const stopListening = () => {
+        cleanup?.();
+        cleanup = null;
+        window.removeEventListener("click", clickAway);
+        window.removeEventListener("keydown", keyEscape, true);
+      };
       const refName = panel.getAttribute("x-ref");
       const component = panel.parentElement.closest("[x-data]");
       const atTrigger = component.querySelectorAll(`[\\@click^="$refs.${refName}"]`);
@@ -2016,8 +2040,10 @@
         panel.trigger.setAttribute("aria-expanded", "true");
         if (config.component.trap)
           panel.setAttribute("x-trap", "true");
-        cleanup = autoUpdate(panel.trigger, panel, () => {
-          computePosition2(panel.trigger, panel, config.float).then(({ middlewareData, placement, x, y }) => {
+        stopListening();
+        const trigger = panel.trigger;
+        cleanup = autoUpdate(trigger, panel, () => {
+          computePosition2(trigger, panel, config.float).then(({ middlewareData, placement, x, y }) => {
             if (middlewareData.arrow) {
               const ax = middlewareData.arrow?.x;
               const ay = middlewareData.arrow?.y;
@@ -2059,13 +2085,12 @@
         panel.trigger.setAttribute("aria-expanded", "false");
         if (config.component.trap)
           panel.setAttribute("x-trap", "false");
-        cleanup();
-        window.removeEventListener("click", clickAway);
-        window.removeEventListener("keydown", keyEscape, false);
+        stopListening();
       };
       panel.toggle = function(event) {
         panel._x_isShown ? panel.close() : panel.open(event);
       };
+      onDestroy(stopListening);
     });
   }
 
