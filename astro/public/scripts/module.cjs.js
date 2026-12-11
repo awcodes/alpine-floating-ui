@@ -1899,14 +1899,45 @@ function src_default(Alpine) {
     panel.setAttribute("aria-modal", true);
     panel.setAttribute("role", "dialog");
   }
-  Alpine.magic("float", (el) => {
+  Alpine.magic("float", (el, { cleanup: onDestroy }) => {
+    if (!el._x_floatCleanupRegistered) {
+      el._x_floatCleanupRegistered = true;
+      onDestroy(() => {
+        var _a;
+        (_a = el._x_floatStop) == null ? void 0 : _a.call(el);
+        el._x_floatStop = null;
+        el._x_floatCleanupRegistered = false;
+      });
+    }
     return (modifiers = {}, settings = {}) => {
+      var _a;
       const options = { ...defaultOptions, ...settings };
       const config = Object.keys(modifiers).length > 0 ? buildConfigFromModifiers(modifiers) : { middleware: [autoPlacement2()] };
       const trigger = el;
       const component = el.parentElement.closest("[x-data]");
       const panel = component.querySelector('[x-ref="panel"]');
       setupA11y(trigger, panel);
+      (_a = el._x_floatStop) == null ? void 0 : _a.call(el);
+      el._x_floatStop = null;
+      let stopAutoUpdate = null;
+      const clickAway = (event) => {
+        if (!component.contains(event.target) && isFloating()) {
+          closePanel();
+        }
+      };
+      const keyEscape = (event) => {
+        if (event.key === "Escape" && isFloating()) {
+          closePanel();
+        }
+      };
+      function stopListening() {
+        stopAutoUpdate == null ? void 0 : stopAutoUpdate();
+        stopAutoUpdate = null;
+        window.removeEventListener("click", clickAway);
+        window.removeEventListener("keydown", keyEscape, true);
+        if (el._x_floatStop === stopListening)
+          el._x_floatStop = null;
+      }
       function isFloating() {
         return panel.style.display == "block";
       }
@@ -1915,23 +1946,28 @@ function src_default(Alpine) {
         trigger.setAttribute("aria-expanded", "false");
         if (options.trap)
           panel.setAttribute("x-trap", "false");
-        autoUpdate(el, panel, update);
+        stopListening();
       }
       function openPanel() {
         panel.style.display = "block";
         trigger.setAttribute("aria-expanded", "true");
         if (options.trap)
           panel.setAttribute("x-trap", "true");
-        update();
+        stopAutoUpdate = autoUpdate(el, panel, update);
+        if (options.dismissable) {
+          window.addEventListener("click", clickAway);
+          window.addEventListener("keydown", keyEscape, true);
+        }
+        el._x_floatStop = stopListening;
       }
       function togglePanel() {
         isFloating() ? closePanel() : openPanel();
       }
       async function update() {
         return await computePosition2(el, panel, config).then(({ middlewareData, placement, x, y }) => {
-          var _a, _b;
+          var _a2, _b;
           if (middlewareData.arrow) {
-            const ax = (_a = middlewareData.arrow) == null ? void 0 : _a.x;
+            const ax = (_a2 = middlewareData.arrow) == null ? void 0 : _a2.x;
             const ay = (_b = middlewareData.arrow) == null ? void 0 : _b.y;
             const aEl = config.middleware.filter((middleware) => middleware.name == "arrow")[0].options.element;
             const staticSide = {
@@ -1960,26 +1996,10 @@ function src_default(Alpine) {
           });
         });
       }
-      if (options.dismissable) {
-        window.addEventListener("click", (event) => {
-          if (!component.contains(event.target) && isFloating()) {
-            togglePanel();
-          }
-        });
-        window.addEventListener(
-          "keydown",
-          (event) => {
-            if (event.key === "Escape" && isFloating()) {
-              togglePanel();
-            }
-          },
-          true
-        );
-      }
       togglePanel();
     };
   });
-  Alpine.directive("float", (panel, { modifiers, expression }, { evaluate: evaluate2, effect }) => {
+  Alpine.directive("float", (panel, { modifiers, expression }, { evaluate: evaluate2, effect, cleanup: onDestroy }) => {
     const settings = expression ? evaluate2(expression) : {};
     const config = modifiers.length > 0 ? buildDirectiveConfigFromModifiers(modifiers, settings) : {};
     let cleanup = null;
@@ -1988,6 +2008,12 @@ function src_default(Alpine) {
     }
     const clickAway = (event) => panel.parentElement && !panel.parentElement.closest("[x-data]").contains(event.target) ? panel.close() : null;
     const keyEscape = (event) => event.key === "Escape" ? panel.close() : null;
+    const stopListening = () => {
+      cleanup == null ? void 0 : cleanup();
+      cleanup = null;
+      window.removeEventListener("click", clickAway);
+      window.removeEventListener("keydown", keyEscape, true);
+    };
     const refName = panel.getAttribute("x-ref");
     const component = panel.parentElement.closest("[x-data]");
     const atTrigger = component.querySelectorAll(`[\\@click^="$refs.${refName}"]`);
@@ -2042,8 +2068,10 @@ function src_default(Alpine) {
       panel.trigger.setAttribute("aria-expanded", "true");
       if (config.component.trap)
         panel.setAttribute("x-trap", "true");
-      cleanup = autoUpdate(panel.trigger, panel, () => {
-        computePosition2(panel.trigger, panel, config.float).then(({ middlewareData, placement, x, y }) => {
+      stopListening();
+      const trigger = panel.trigger;
+      cleanup = autoUpdate(trigger, panel, () => {
+        computePosition2(trigger, panel, config.float).then(({ middlewareData, placement, x, y }) => {
           var _a, _b;
           if (middlewareData.arrow) {
             const ax = (_a = middlewareData.arrow) == null ? void 0 : _a.x;
@@ -2086,13 +2114,12 @@ function src_default(Alpine) {
       panel.trigger.setAttribute("aria-expanded", "false");
       if (config.component.trap)
         panel.setAttribute("x-trap", "false");
-      cleanup();
-      window.removeEventListener("click", clickAway);
-      window.removeEventListener("keydown", keyEscape, false);
+      stopListening();
     };
     panel.toggle = function(event) {
       panel._x_isShown ? panel.close() : panel.open(event);
     };
+    onDestroy(stopListening);
   });
 }
 
